@@ -63,7 +63,11 @@ fun PlacementsScreen(
                 EmptyState(
                     symbol = "🏡",
                     title = "No active placements",
-                    body = "Find a match from the Pets tab to complete the demo workflow.",
+                    body = if (canComplete) {
+                        "Find a match from the Pets tab to complete the demo workflow."
+                    } else {
+                        "No pets are currently placed with your foster home."
+                    },
                 )
             }
         } else {

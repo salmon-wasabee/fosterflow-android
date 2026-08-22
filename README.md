@@ -6,8 +6,8 @@ FosterFlow is a native Android hackathon prototype for rescue coordinators and f
 
 ## Demo in 30 seconds
 
-1. Launch the app and tap **Enter demo workspace**.
-2. If this is not the first run, tap **Reset demo data** on the dashboard.
+1. Launch the app. If you are not already in the demo coordinator workspace, tap **Sign out** if needed, then tap **Enter demo workspace**.
+2. Before a repeat demo, tap **Reset demo data** on the dashboard to restore the baseline.
 3. Open **Pets** and choose an unplaced dog.
 4. Tap **Find a foster match**.
 5. Review the ranked homes and the plain-language reasons behind each score.

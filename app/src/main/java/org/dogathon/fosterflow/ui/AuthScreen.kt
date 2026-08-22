@@ -103,7 +103,7 @@ fun AuthScreen(
                     )
                     Text(
                         if (createAccount) {
-                            "Create a privacy-safe profile and make your availability count."
+                            "Create a location-minimizing demo profile and make your availability count."
                         } else {
                             "Coordinate pets, homes, matches, and active placements in one place."
                         },

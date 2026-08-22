@@ -270,7 +270,7 @@ private fun DashboardScreen(
                 shape = RoundedCornerShape(26.dp),
             ) {
                 Column(Modifier.padding(22.dp)) {
-                    StatusPill(text = "LIVE FOSTER CAPACITY", color = Amber, darkText = true)
+                    StatusPill(text = "CURRENT RECORDED CAPACITY", color = Amber, darkText = true)
                     Spacer(Modifier.height(14.dp))
                     Text(
                         "Every open home can change a dog's next chapter.",
@@ -280,7 +280,7 @@ private fun DashboardScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Match rescue needs with real availability—without exposing private addresses.",
+                        "Match rescue needs with recorded availability—without collecting street addresses.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = .8f),
                     )
@@ -344,9 +344,9 @@ private fun DashboardScreen(
                 ) {
                     Text("🔒", style = MaterialTheme.typography.headlineSmall)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text("Privacy by default", fontWeight = FontWeight.Bold, color = Forest)
+                        Text("Privacy-conscious location display", fontWeight = FontWeight.Bold, color = Forest)
                         Text(
-                            "This demo shows only city, ZIP code, and distance—not exact foster addresses.",
+                            "This demo shows city, masked ZIP code, and approximate distance—not street addresses.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
