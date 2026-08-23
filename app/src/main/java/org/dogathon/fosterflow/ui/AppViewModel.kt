@@ -9,13 +9,27 @@ import kotlinx.coroutines.launch
 import org.dogathon.fosterflow.data.FosterFlowRepository
 import org.dogathon.fosterflow.domain.Account
 import org.dogathon.fosterflow.domain.AppSnapshot
+import org.dogathon.fosterflow.domain.Conversation
 import org.dogathon.fosterflow.domain.MatchResult
+import org.dogathon.fosterflow.domain.MedicalRecord
+import org.dogathon.fosterflow.domain.Message
 import org.dogathon.fosterflow.domain.NewPetRequest
 import org.dogathon.fosterflow.domain.Pet
+import org.dogathon.fosterflow.domain.PlacementStatus
+import org.dogathon.fosterflow.domain.ProfileUpdateRequest
 import org.dogathon.fosterflow.domain.SignUpRequest
 import org.dogathon.fosterflow.domain.UserRole
 
-enum class AppScreen { DASHBOARD, PETS, HOMES, PLACEMENTS, MATCHES }
+enum class AppScreen {
+    DASHBOARD,
+    PETS,
+    HOMES,
+    PLACEMENTS,
+    MESSAGES,
+    PROFILE,
+    PET_DETAIL,
+    MATCHES,
+}
 
 data class AppUiState(
     val account: Account? = null,
@@ -23,13 +37,36 @@ data class AppUiState(
     val screen: AppScreen = AppScreen.DASHBOARD,
     val selectedPetId: String? = null,
     val matches: List<MatchResult> = emptyList(),
+    val medicalRecords: List<MedicalRecord> = emptyList(),
+    val conversations: List<Conversation> = emptyList(),
+    val messages: List<Message> = emptyList(),
+    val petDetailReturnScreen: AppScreen = AppScreen.PETS,
+    val matchesReturnScreen: AppScreen = AppScreen.PETS,
+    val profileReturnScreen: AppScreen = AppScreen.HOMES,
     val loading: Boolean = true,
     val actionInProgress: Boolean = false,
     val error: String? = null,
     val message: String? = null,
 ) {
     val selectedPet: Pet? get() = snapshot.pets.firstOrNull { it.id == selectedPetId }
+    val currentFosterHome get() = snapshot.fosterHomes.firstOrNull { it.ownerAccountId == account?.id }
+    val unreadMessageCount: Int get() = messages.count { !it.isRead && it.senderAccountId != account?.id }
+    val canReadSelectedMedicalRecords: Boolean get() {
+        val actor = account ?: return false
+        if (actor.role == UserRole.COORDINATOR) return true
+        val homeId = currentFosterHome?.id ?: return false
+        val petId = selectedPetId ?: return false
+        return snapshot.placements.any {
+            it.petId == petId && it.fosterHomeId == homeId && it.status == PlacementStatus.ACTIVE
+        }
+    }
 }
+
+private data class WorkspaceData(
+    val snapshot: AppSnapshot,
+    val conversations: List<Conversation>,
+    val messages: List<Message>,
+)
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = FosterFlowRepository(application)
@@ -40,9 +77,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             val account = repository.currentAccount()
+            val workspace = account?.let { loadWorkspace(it) }
             uiState = uiState.copy(
                 account = account,
-                snapshot = if (account == null) AppSnapshot() else repository.snapshot(),
+                snapshot = workspace?.snapshot ?: AppSnapshot(),
+                conversations = workspace?.conversations.orEmpty(),
+                messages = workspace?.messages.orEmpty(),
                 loading = false,
             )
         }
@@ -51,9 +91,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun login(email: String, password: String) = runAction {
         require(email.isNotBlank() && password.isNotBlank()) { "Enter your email and password." }
         val account = repository.login(email, password)
+        val workspace = loadWorkspace(account)
         uiState = uiState.copy(
             account = account,
-            snapshot = repository.snapshot(),
+            snapshot = workspace.snapshot,
+            conversations = workspace.conversations,
+            messages = workspace.messages,
             screen = AppScreen.DASHBOARD,
             message = "Welcome back, ${account.name.substringBefore(' ')}.",
         )
@@ -75,9 +118,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             "Enter a five-digit ZIP code."
         }
         val account = repository.signUp(request)
+        val workspace = loadWorkspace(account)
         uiState = uiState.copy(
             account = account,
-            snapshot = repository.snapshot(),
+            snapshot = workspace.snapshot,
+            conversations = workspace.conversations,
+            messages = workspace.messages,
             screen = AppScreen.DASHBOARD,
             message = "Your FosterFlow profile is ready.",
         )
@@ -89,7 +135,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun navigate(screen: AppScreen) {
-        uiState = uiState.copy(screen = screen, error = null, message = null)
+        val profileReturnScreen = if (screen == AppScreen.PROFILE) {
+            uiState.screen.takeIf {
+                it !in setOf(AppScreen.PROFILE, AppScreen.PET_DETAIL, AppScreen.MATCHES)
+            } ?: AppScreen.HOMES
+        } else {
+            uiState.profileReturnScreen
+        }
+        uiState = uiState.copy(
+            screen = screen,
+            profileReturnScreen = profileReturnScreen,
+            error = null,
+            message = null,
+        )
+        if (screen == AppScreen.MESSAGES) refreshCommunications()
+    }
+
+    fun viewPet(pet: Pet) {
+        val actor = uiState.account ?: return
+        val returnScreen = uiState.screen.takeIf {
+            it in setOf(AppScreen.DASHBOARD, AppScreen.PETS, AppScreen.PLACEMENTS)
+        } ?: AppScreen.PETS
+        uiState = uiState.copy(
+            screen = AppScreen.PET_DETAIL,
+            selectedPetId = pet.id,
+            petDetailReturnScreen = returnScreen,
+            medicalRecords = emptyList(),
+            error = null,
+            message = null,
+        )
+        if (!uiState.canReadSelectedMedicalRecords) return
+        runAction {
+            uiState = uiState.copy(medicalRecords = repository.medicalRecords(actor, pet.id))
+        }
     }
 
     fun findMatches(pet: Pet) {
@@ -97,25 +175,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             uiState = uiState.copy(error = "A rescue coordinator must approve and record placements.")
             return
         }
+        val returnScreen = uiState.screen.takeIf {
+            it in setOf(AppScreen.DASHBOARD, AppScreen.PETS, AppScreen.PET_DETAIL)
+        } ?: AppScreen.PETS
         uiState = uiState.copy(
             screen = AppScreen.MATCHES,
             selectedPetId = pet.id,
+            matchesReturnScreen = returnScreen,
             matches = repository.matchesFor(pet, uiState.snapshot),
             error = null,
             message = null,
         )
     }
 
+    fun closePetDetail() = navigate(uiState.petDetailReturnScreen)
+
+    fun closeMatches() = navigate(uiState.matchesReturnScreen)
+
+    fun closeProfile() = navigate(uiState.profileReturnScreen)
+
     fun placePet(homeId: String) = runAction {
         val pet = uiState.selectedPet ?: error("Choose a pet first.")
         val actor = uiState.account ?: error("Sign in again to continue.")
         repository.placePet(actor, pet.id, homeId)
-        val snapshot = repository.snapshot()
-        val homeName = snapshot.fosterHomes.firstOrNull { it.id == homeId }?.displayName ?: "foster home"
+        val workspace = loadWorkspace(actor)
+        val homeName = workspace.snapshot.fosterHomes.firstOrNull { it.id == homeId }?.displayName ?: "foster home"
         uiState = uiState.copy(
-            snapshot = snapshot,
+            snapshot = workspace.snapshot,
+            conversations = workspace.conversations,
+            messages = workspace.messages,
             screen = AppScreen.PLACEMENTS,
             matches = emptyList(),
+            medicalRecords = emptyList(),
             message = "${pet.name} was placed with $homeName.",
         )
     }
@@ -149,6 +240,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun updateFosterProfile(request: ProfileUpdateRequest) = runAction {
+        val actor = uiState.account ?: error("Sign in again to continue.")
+        val home = uiState.currentFosterHome
+            ?: error("Your foster profile could not be found.")
+        repository.updateFosterProfile(actor, home.id, request)
+        val workspace = loadWorkspace(actor)
+        uiState = uiState.copy(
+            snapshot = workspace.snapshot,
+            conversations = workspace.conversations,
+            messages = workspace.messages,
+            screen = AppScreen.HOMES,
+            message = "Your foster profile was updated. Care conflicts appear in Messages.",
+        )
+    }
+
+    fun sendMessage(conversationId: String, body: String) = runAction {
+        val actor = uiState.account ?: error("Sign in again to continue.")
+        repository.sendMessage(actor, conversationId, body)
+        val communication = loadCommunications(actor)
+        uiState = uiState.copy(
+            conversations = communication.first,
+            messages = communication.second,
+            message = "Message sent.",
+        )
+    }
+
+    fun markConversationRead(conversationId: String) = runAction {
+        val actor = uiState.account ?: error("Sign in again to continue.")
+        repository.markConversationRead(actor, conversationId)
+        val communication = loadCommunications(actor)
+        uiState = uiState.copy(
+            conversations = communication.first,
+            messages = communication.second,
+        )
+    }
+
     fun dismissFeedback() {
         uiState = uiState.copy(error = null, message = null)
     }
@@ -156,13 +283,48 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun resetDemo() = runAction {
         val actor = uiState.account ?: error("Sign in again to continue.")
         repository.resetDemo(actor)
+        val workspace = loadWorkspace(actor)
         uiState = uiState.copy(
-            snapshot = repository.snapshot(),
+            snapshot = workspace.snapshot,
+            conversations = workspace.conversations,
+            messages = workspace.messages,
             screen = AppScreen.DASHBOARD,
             selectedPetId = null,
             matches = emptyList(),
+            medicalRecords = emptyList(),
             message = "Demo pets, homes, and placements were reset.",
         )
+    }
+
+    private fun refreshCommunications() {
+        val actor = uiState.account ?: return
+        if (uiState.actionInProgress) return
+        viewModelScope.launch {
+            try {
+                val communication = loadCommunications(actor)
+                uiState = uiState.copy(
+                    conversations = communication.first,
+                    messages = communication.second,
+                )
+            } catch (error: Throwable) {
+                uiState = uiState.copy(error = error.message ?: "Messages could not be refreshed.")
+            }
+        }
+    }
+
+    private suspend fun loadWorkspace(account: Account): WorkspaceData {
+        val communication = loadCommunications(account)
+        return WorkspaceData(
+            snapshot = repository.snapshot(),
+            conversations = communication.first,
+            messages = communication.second,
+        )
+    }
+
+    private suspend fun loadCommunications(account: Account): Pair<List<Conversation>, List<Message>> {
+        val conversations = repository.conversations(account)
+        val messages = conversations.flatMap { repository.messages(account, it.id) }
+        return conversations to messages
     }
 
     private fun runAction(block: suspend () -> Unit) {

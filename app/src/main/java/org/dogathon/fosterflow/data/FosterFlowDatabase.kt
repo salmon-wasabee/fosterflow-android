@@ -8,16 +8,22 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.dogathon.fosterflow.domain.Account
 import org.dogathon.fosterflow.domain.AppSnapshot
+import org.dogathon.fosterflow.domain.ContactPreference
+import org.dogathon.fosterflow.domain.Conversation
 import org.dogathon.fosterflow.domain.FosterHome
 import org.dogathon.fosterflow.domain.HomeStatus
 import org.dogathon.fosterflow.domain.MatchEngine
 import org.dogathon.fosterflow.domain.MedicalLevel
+import org.dogathon.fosterflow.domain.MedicalRecord
+import org.dogathon.fosterflow.domain.MedicalRecordStatus
+import org.dogathon.fosterflow.domain.Message
 import org.dogathon.fosterflow.domain.NewPetRequest
 import org.dogathon.fosterflow.domain.Pet
 import org.dogathon.fosterflow.domain.PetSize
 import org.dogathon.fosterflow.domain.PetStatus
 import org.dogathon.fosterflow.domain.Placement
 import org.dogathon.fosterflow.domain.PlacementStatus
+import org.dogathon.fosterflow.domain.ProfileUpdateRequest
 import org.dogathon.fosterflow.domain.SignUpRequest
 import org.dogathon.fosterflow.domain.UserRole
 import java.util.UUID
@@ -67,7 +73,12 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
                 has_children INTEGER NOT NULL,
                 has_transport INTEGER NOT NULL,
                 status TEXT NOT NULL,
-                notes TEXT NOT NULL
+                notes TEXT NOT NULL,
+                phone TEXT NOT NULL DEFAULT '',
+                preferred_contact TEXT NOT NULL DEFAULT 'IN_APP',
+                bio TEXT NOT NULL DEFAULT '',
+                experience_years INTEGER NOT NULL DEFAULT 0,
+                emergency_availability INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent(),
         )
@@ -87,7 +98,8 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
                 shelter_longitude REAL NOT NULL,
                 status TEXT NOT NULL,
                 urgent INTEGER NOT NULL,
-                notes TEXT NOT NULL
+                notes TEXT NOT NULL,
+                photo_resource_name TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent(),
         )
@@ -106,10 +118,86 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
             "CREATE UNIQUE INDEX one_active_placement_per_pet " +
                 "ON placements(pet_id) WHERE status = 'ACTIVE'",
         )
+        createExtensionTables(db)
         seedDemoData(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) migrateToVersion2(db)
+    }
+
+    private fun migrateToVersion2(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE foster_homes ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
+        db.execSQL(
+            "ALTER TABLE foster_homes ADD COLUMN preferred_contact TEXT NOT NULL DEFAULT 'IN_APP'",
+        )
+        db.execSQL("ALTER TABLE foster_homes ADD COLUMN bio TEXT NOT NULL DEFAULT ''")
+        db.execSQL(
+            "ALTER TABLE foster_homes ADD COLUMN experience_years INTEGER NOT NULL DEFAULT 0",
+        )
+        db.execSQL(
+            "ALTER TABLE foster_homes ADD COLUMN emergency_availability INTEGER NOT NULL DEFAULT 0",
+        )
+        db.execSQL("ALTER TABLE pets ADD COLUMN photo_resource_name TEXT NOT NULL DEFAULT ''")
+        createExtensionTables(db)
+        ensureDemoFosterAccount(db)
+        claimDemoFosterHomeIfAvailable(db)
+        seedPetPhotos(db)
+        seedExtensionData(db)
+    }
+
+    private fun createExtensionTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS medical_records (
+                id TEXT PRIMARY KEY,
+                pet_id TEXT NOT NULL REFERENCES pets(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                clinic TEXT NOT NULL,
+                occurred_at INTEGER NOT NULL,
+                summary TEXT NOT NULL,
+                document_name TEXT NOT NULL,
+                status TEXT NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS conversations (
+                id TEXT PRIMARY KEY,
+                foster_home_id TEXT NOT NULL REFERENCES foster_homes(id) ON DELETE CASCADE,
+                placement_id TEXT REFERENCES placements(id) ON DELETE SET NULL,
+                pet_id TEXT REFERENCES pets(id) ON DELETE SET NULL,
+                subject TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS messages (
+                id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                sender_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                body TEXT NOT NULL,
+                sent_at INTEGER NOT NULL,
+                is_read INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS medical_records_by_pet " +
+                "ON medical_records(pet_id, occurred_at DESC)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS conversations_by_home " +
+                "ON conversations(foster_home_id, updated_at DESC)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS messages_by_conversation " +
+                "ON messages(conversation_id, sent_at)",
+        )
+    }
 
     fun authenticate(email: String, password: String): Account? {
         readableDatabase.query(
@@ -230,7 +318,7 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
         return id
     }
 
-    fun createPlacement(petId: String, homeId: String) {
+    fun createPlacement(petId: String, homeId: String, coordinatorAccountId: String) {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -249,8 +337,9 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
                 throw IllegalStateException(reason)
             }
 
+            val placementId = UUID.randomUUID().toString()
             db.insertOrThrow("placements", null, ContentValues().apply {
-                put("id", UUID.randomUUID().toString())
+                put("id", placementId)
                 put("pet_id", petId)
                 put("foster_home_id", homeId)
                 put("started_at", System.currentTimeMillis())
@@ -262,6 +351,31 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
                 "id = ?",
                 arrayOf(petId),
             )
+            if (home.ownerAccountId != null) {
+                val conversation = Conversation(
+                    id = UUID.randomUUID().toString(),
+                    fosterHomeId = homeId,
+                    placementId = placementId,
+                    petId = petId,
+                    subject = "${pet.name} placement and care",
+                    updatedAt = System.currentTimeMillis(),
+                )
+                db.insertOrThrow("conversations", null, conversationValues(conversation))
+                db.insertOrThrow(
+                    "messages",
+                    null,
+                    messageValues(
+                        Message(
+                            id = UUID.randomUUID().toString(),
+                            conversationId = conversation.id,
+                            senderAccountId = coordinatorAccountId,
+                            body = "${pet.name}'s demo placement is confirmed. Use this private thread for care updates and questions.",
+                            sentAt = conversation.updatedAt,
+                            isRead = false,
+                        ),
+                    ),
+                )
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -316,6 +430,220 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
         homeId,
     )
 
+    fun fosterHomeById(homeId: String): FosterHome? = homeById(readableDatabase, homeId)
+
+    fun updateFosterProfile(homeId: String, request: ProfileUpdateRequest): FosterHome {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val home = homeById(db, homeId)
+                ?: throw IllegalArgumentException("Foster home no longer exists.")
+            val activeCount = db.rawQuery(
+                "SELECT COUNT(*) FROM placements WHERE foster_home_id = ? AND status = 'ACTIVE'",
+                arrayOf(homeId),
+            ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+            if (request.maxPets < activeCount) {
+                throw IllegalStateException(
+                    "Capacity cannot be lower than the home's $activeCount active placement(s).",
+                )
+            }
+            val updatedHome = home.copy(
+                displayName = request.displayName.trim(),
+                phone = request.phone.trim(),
+                preferredContact = request.preferredContact,
+                bio = request.bio.trim(),
+                experienceYears = request.experienceYears,
+                emergencyAvailability = request.emergencyAvailability,
+                maxPets = request.maxPets,
+                acceptsSmall = request.acceptsSmall,
+                acceptsMedium = request.acceptsMedium,
+                acceptsLarge = request.acceptsLarge,
+                acceptsMedicalNeeds = request.acceptsMedicalNeeds,
+                hasResidentDogs = request.hasResidentDogs,
+                hasResidentCats = request.hasResidentCats,
+                hasChildren = request.hasChildren,
+                hasTransport = request.hasTransport,
+            )
+
+            db.update(
+                "foster_homes",
+                ContentValues().apply {
+                    put("display_name", updatedHome.displayName)
+                    put("phone", updatedHome.phone)
+                    put("preferred_contact", updatedHome.preferredContact.name)
+                    put("bio", updatedHome.bio)
+                    put("experience_years", updatedHome.experienceYears)
+                    put("emergency_availability", updatedHome.emergencyAvailability.asInt())
+                    put("max_pets", updatedHome.maxPets)
+                    put("accepts_small", updatedHome.acceptsSmall.asInt())
+                    put("accepts_medium", updatedHome.acceptsMedium.asInt())
+                    put("accepts_large", updatedHome.acceptsLarge.asInt())
+                    put("accepts_medical", updatedHome.acceptsMedicalNeeds.asInt())
+                    put("has_dogs", updatedHome.hasResidentDogs.asInt())
+                    put("has_cats", updatedHome.hasResidentCats.asInt())
+                    put("has_children", updatedHome.hasChildren.asInt())
+                    put("has_transport", updatedHome.hasTransport.asInt())
+                },
+                "id = ?",
+                arrayOf(home.id),
+            )
+            recordActivePlacementConflicts(db, updatedHome)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return fosterHomeById(homeId)
+            ?: throw IllegalStateException("Foster profile update could not be loaded.")
+    }
+
+    private fun recordActivePlacementConflicts(db: SQLiteDatabase, home: FosterHome) {
+        val senderAccountId = home.ownerAccountId ?: return
+        val activePlacements = db.rawQuery(
+            "SELECT id, pet_id FROM placements WHERE foster_home_id = ? AND status = 'ACTIVE'",
+            arrayOf(home.id),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1))
+            }
+        }
+
+        activePlacements.forEach { (placementId, petId) ->
+            val pet = petById(db, petId) ?: return@forEach
+            val reason = MatchEngine.careCompatibilityReason(pet, home) ?: return@forEach
+            val conversationId = scalarString(
+                db,
+                "SELECT id FROM conversations WHERE placement_id = ? ORDER BY updated_at DESC LIMIT 1",
+                placementId,
+            ) ?: Conversation(
+                id = UUID.randomUUID().toString(),
+                fosterHomeId = home.id,
+                placementId = placementId,
+                petId = pet.id,
+                subject = "${pet.name} placement and care",
+                updatedAt = System.currentTimeMillis(),
+            ).also { conversation ->
+                db.insertOrThrow("conversations", null, conversationValues(conversation))
+            }.id
+            val alertBody = "A foster profile update may affect ${pet.name}'s current care: " +
+                "$reason Please review this active placement with the shelter team."
+            val alreadyReported = db.rawQuery(
+                "SELECT 1 FROM messages WHERE conversation_id = ? AND sender_account_id = ? " +
+                    "AND body = ? AND is_read = 0 LIMIT 1",
+                arrayOf(conversationId, senderAccountId, alertBody),
+            ).use { it.moveToFirst() }
+            if (alreadyReported) return@forEach
+
+            val sentAt = System.currentTimeMillis()
+            db.insertOrThrow(
+                "messages",
+                null,
+                messageValues(
+                    Message(
+                        id = UUID.randomUUID().toString(),
+                        conversationId = conversationId,
+                        senderAccountId = senderAccountId,
+                        body = alertBody,
+                        sentAt = sentAt,
+                        isRead = false,
+                    ),
+                ),
+            )
+            db.update(
+                "conversations",
+                ContentValues().apply { put("updated_at", sentAt) },
+                "id = ?",
+                arrayOf(conversationId),
+            )
+        }
+    }
+
+    fun medicalRecords(petId: String): List<MedicalRecord> = readableDatabase.query(
+        "medical_records",
+        null,
+        "pet_id = ?",
+        arrayOf(petId),
+        null,
+        null,
+        "occurred_at DESC, title COLLATE NOCASE",
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.toMedicalRecord()) } }
+
+    fun conversations(): List<Conversation> = queryConversations(null)
+
+    fun conversationsForOwner(ownerAccountId: String): List<Conversation> =
+        queryConversations(ownerAccountId)
+
+    fun messages(conversationId: String): List<Message> = readableDatabase.query(
+        "messages",
+        null,
+        "conversation_id = ?",
+        arrayOf(conversationId),
+        null,
+        null,
+        "sent_at, id",
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.toMessage()) } }
+
+    fun conversationHomeOwnerAccountId(conversationId: String): String? = readableDatabase.rawQuery(
+        """
+        SELECT h.owner_account_id
+        FROM conversations c
+        JOIN foster_homes h ON h.id = c.foster_home_id
+        WHERE c.id = ?
+        """.trimIndent(),
+        arrayOf(conversationId),
+    ).use { cursor ->
+        if (!cursor.moveToFirst()) {
+            throw IllegalArgumentException("Conversation no longer exists.")
+        }
+        if (cursor.isNull(0)) null else cursor.getString(0)
+    }
+
+    fun sendMessage(conversationId: String, senderAccountId: String, body: String): Message {
+        val db = writableDatabase
+        val message = Message(
+            id = UUID.randomUUID().toString(),
+            conversationId = conversationId,
+            senderAccountId = senderAccountId,
+            body = body.trim(),
+            sentAt = System.currentTimeMillis(),
+            isRead = false,
+        )
+        db.beginTransaction()
+        try {
+            db.insertOrThrow("messages", null, messageValues(message))
+            db.update(
+                "conversations",
+                ContentValues().apply { put("updated_at", message.sentAt) },
+                "id = ?",
+                arrayOf(conversationId),
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return message
+    }
+
+    fun markConversationRead(conversationId: String, readerAccountId: String) {
+        writableDatabase.update(
+            "messages",
+            ContentValues().apply { put("is_read", 1) },
+            "conversation_id = ? AND sender_account_id != ?",
+            arrayOf(conversationId, readerAccountId),
+        )
+    }
+
+    fun fosterOwnsActivePlacementForPet(ownerAccountId: String, petId: String): Boolean =
+        readableDatabase.rawQuery(
+            """
+            SELECT 1
+            FROM placements p
+            JOIN foster_homes h ON h.id = p.foster_home_id
+            WHERE h.owner_account_id = ? AND p.pet_id = ? AND p.status = 'ACTIVE'
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(ownerAccountId, petId),
+        ).use { it.moveToFirst() }
+
     fun resetDemoData() {
         val db = writableDatabase
         db.beginTransaction()
@@ -323,8 +651,14 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
             db.delete("placements", null, null)
             db.delete("foster_homes", null, null)
             db.delete("pets", null, null)
-            db.delete("accounts", "id != ?", arrayOf(DEMO_ACCOUNT_ID))
+            db.delete(
+                "accounts",
+                "id NOT IN (?, ?)",
+                arrayOf(DEMO_ACCOUNT_ID, DEMO_FOSTER_ACCOUNT_ID),
+            )
+            ensureDemoFosterAccount(db)
             seedOperationalData(db)
+            seedExtensionData(db)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -374,25 +708,235 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
             put("created_at", System.currentTimeMillis())
         })
 
+        ensureDemoFosterAccount(db)
         seedOperationalData(db)
+        seedExtensionData(db)
+    }
+
+    private fun ensureDemoFosterAccount(db: SQLiteDatabase) {
+        val (hash, salt) = PasswordHasher.create("foster1234")
+        db.insertWithOnConflict(
+            "accounts",
+            null,
+            ContentValues().apply {
+                put("id", DEMO_FOSTER_ACCOUNT_ID)
+                put("name", "Jamie Foster")
+                put("email", "foster@fosterflow.org")
+                put("password_hash", hash)
+                put("password_salt", salt)
+                put("role", UserRole.FOSTER.name)
+                put("created_at", System.currentTimeMillis())
+            },
+            SQLiteDatabase.CONFLICT_IGNORE,
+        )
+    }
+
+    private fun claimDemoFosterHomeIfAvailable(db: SQLiteDatabase) {
+        val demoAccountExists = db.rawQuery(
+            "SELECT 1 FROM accounts WHERE id = ? LIMIT 1",
+            arrayOf(DEMO_FOSTER_ACCOUNT_ID),
+        ).use { it.moveToFirst() }
+        val demoAccountAlreadyOwnsHome = db.rawQuery(
+            "SELECT 1 FROM foster_homes WHERE owner_account_id = ? LIMIT 1",
+            arrayOf(DEMO_FOSTER_ACCOUNT_ID),
+        ).use { it.moveToFirst() }
+        if (!demoAccountExists || demoAccountAlreadyOwnsHome) return
+
+        db.update(
+            "foster_homes",
+            ContentValues().apply {
+                put("owner_account_id", DEMO_FOSTER_ACCOUNT_ID)
+                put("display_name", "Jamie's Sunset Foster Home")
+                put("phone", "(415) 555-0137")
+                put("preferred_contact", ContactPreference.TEXT.name)
+                put("bio", "Weekend foster experienced with shy dogs. Fictional demo profile.")
+                put("experience_years", 3)
+                put("emergency_availability", 1)
+            },
+            "id = ? AND owner_account_id IS NULL",
+            arrayOf("home-sunset"),
+        )
     }
 
     private fun seedOperationalData(db: SQLiteDatabase) {
         listOf(
-            FosterHome("home-sunset", null, "Sunset Family", "San Francisco", "94122", 37.758, -122.487, 2, true, true, false, false, false, true, true, true, HomeStatus.AVAILABLE, "Calm home with a fenced yard"),
-            FosterHome("home-oakland", null, "Oakland Care Crew", "Oakland", "94610", 37.812, -122.248, 3, true, true, true, true, true, false, false, true, HomeStatus.AVAILABLE, "Experienced with medication and recovery"),
+            FosterHome(
+                "home-sunset",
+                DEMO_FOSTER_ACCOUNT_ID,
+                "Jamie's Sunset Foster Home",
+                "San Francisco",
+                "94122",
+                37.758,
+                -122.487,
+                2,
+                true,
+                true,
+                false,
+                false,
+                false,
+                true,
+                true,
+                true,
+                HomeStatus.AVAILABLE,
+                "Calm home with a fenced yard",
+                "(415) 555-0137",
+                ContactPreference.TEXT,
+                "Weekend foster experienced with shy dogs. Fictional demo profile.",
+                3,
+                true,
+            ),
+            FosterHome(
+                "home-oakland",
+                null,
+                "Oakland Care Crew",
+                "Oakland",
+                "94610",
+                37.812,
+                -122.248,
+                3,
+                true,
+                true,
+                true,
+                true,
+                true,
+                false,
+                false,
+                true,
+                HomeStatus.AVAILABLE,
+                "Experienced with medication and recovery",
+                "",
+                ContactPreference.IN_APP,
+                "Comfortable supporting recovery plans. Fictional demo profile.",
+                7,
+                true,
+            ),
             FosterHome("home-daly", null, "Daly City Quiet Home", "Daly City", "94015", 37.687, -122.470, 1, true, true, false, false, false, false, false, true, HomeStatus.AVAILABLE, "Quiet apartment, best for small or medium dogs"),
             FosterHome("home-berkeley", null, "Berkeley Dog Haven", "Berkeley", "94703", 37.869, -122.274, 2, false, true, true, false, true, false, false, true, HomeStatus.AVAILABLE, "Resident social dog; weekend transport available"),
             FosterHome("home-mission", null, "Mission Pet Loft", "San Francisco", "94110", 37.755, -122.420, 1, true, true, false, true, false, false, false, false, HomeStatus.PAUSED, "Temporarily away until next week"),
         ).forEach { insertHome(db, it) }
 
         listOf(
-            Pet("pet-milo", "Milo", "Terrier mix", 22, PetSize.MEDIUM, MedicalLevel.NONE, true, true, true, 37.799, -122.466, PetStatus.NEEDS_FOSTER, true, "Gentle, playful, and ready today"),
-            Pet("pet-luna", "Luna", "German Shepherd", 48, PetSize.LARGE, MedicalLevel.SPECIAL, true, false, true, 37.799, -122.466, PetStatus.NEEDS_FOSTER, true, "Needs daily medication and a confident foster"),
-            Pet("pet-pepper", "Pepper", "Chihuahua mix", 72, PetSize.SMALL, MedicalLevel.ROUTINE, true, false, false, 37.799, -122.466, PetStatus.NEEDS_FOSTER, false, "Prefers a quiet, adult-only home"),
-            Pet("pet-teddy", "Teddy", "Labrador mix", 14, PetSize.LARGE, MedicalLevel.NONE, true, true, false, 37.799, -122.466, PetStatus.NEEDS_FOSTER, false, "Energetic adolescent; no young children"),
-            Pet("pet-daisy", "Daisy", "Beagle mix", 36, PetSize.MEDIUM, MedicalLevel.NONE, true, true, true, 37.799, -122.466, PetStatus.NEEDS_FOSTER, false, "Easygoing and house trained"),
+            Pet("pet-milo", "Milo", "Terrier mix", 22, PetSize.MEDIUM, MedicalLevel.NONE, true, true, true, 37.799, -122.466, PetStatus.NEEDS_FOSTER, true, "Gentle, playful, and ready today", "pet_milo"),
+            Pet("pet-luna", "Luna", "German Shepherd", 48, PetSize.LARGE, MedicalLevel.SPECIAL, true, false, true, 37.799, -122.466, PetStatus.NEEDS_FOSTER, true, "Needs daily medication and a confident foster", "pet_luna"),
+            Pet("pet-pepper", "Pepper", "Chihuahua mix", 72, PetSize.SMALL, MedicalLevel.ROUTINE, true, false, false, 37.799, -122.466, PetStatus.NEEDS_FOSTER, false, "Prefers a quiet, adult-only home", "pet_pepper"),
+            Pet("pet-teddy", "Teddy", "Labrador mix", 14, PetSize.LARGE, MedicalLevel.NONE, true, true, false, 37.799, -122.466, PetStatus.NEEDS_FOSTER, false, "Energetic adolescent; no young children", "pet_teddy"),
+            Pet("pet-daisy", "Daisy", "Beagle mix", 36, PetSize.MEDIUM, MedicalLevel.NONE, true, true, true, 37.799, -122.466, PetStatus.NEEDS_FOSTER, false, "Easygoing and house trained", "pet_daisy"),
         ).forEach { db.insert("pets", null, petValues(it)) }
+    }
+
+    private fun seedPetPhotos(db: SQLiteDatabase) {
+        mapOf(
+            "pet-milo" to "pet_milo",
+            "pet-luna" to "pet_luna",
+            "pet-pepper" to "pet_pepper",
+            "pet-teddy" to "pet_teddy",
+            "pet-daisy" to "pet_daisy",
+        ).forEach { (petId, resourceName) ->
+            db.update(
+                "pets",
+                ContentValues().apply { put("photo_resource_name", resourceName) },
+                "id = ? AND photo_resource_name = ''",
+                arrayOf(petId),
+            )
+        }
+    }
+
+    private fun seedExtensionData(db: SQLiteDatabase) {
+        val now = System.currentTimeMillis()
+        listOf(
+            MedicalRecord(
+                id = "medical-luna-medication",
+                petId = "pet-luna",
+                title = "FICTIONAL SAMPLE — Daily medication plan",
+                clinic = "FosterFlow Demo Veterinary Clinic",
+                occurredAt = now - 2L * DAY_MILLIS,
+                summary = "FICTIONAL SAMPLE ONLY. Give the labeled demo medication with food " +
+                    "once daily and contact the demo coordinator if appetite changes.",
+                documentName = "luna_medication_plan.pdf",
+                status = MedicalRecordStatus.CURRENT,
+            ),
+            MedicalRecord(
+                id = "medical-pepper-vaccine",
+                petId = "pet-pepper",
+                title = "FICTIONAL SAMPLE — Wellness summary",
+                clinic = "FosterFlow Demo Veterinary Clinic",
+                occurredAt = now - 45L * DAY_MILLIS,
+                summary = "FICTIONAL SAMPLE ONLY. This wellness summary is shown as completed " +
+                    "for demonstration and is not a real veterinary record.",
+                documentName = "pepper_wellness_summary.pdf",
+                status = MedicalRecordStatus.COMPLETED,
+            ),
+            MedicalRecord(
+                id = "medical-milo-wellness",
+                petId = "pet-milo",
+                title = "FICTIONAL SAMPLE — Intake exam",
+                clinic = "FosterFlow Demo Veterinary Clinic",
+                occurredAt = now - DAY_MILLIS,
+                summary = "FICTIONAL SAMPLE ONLY. Demo intake findings show Milo ready for " +
+                    "routine foster care; this is not a real veterinary record.",
+                documentName = "milo_intake_exam.pdf",
+                status = MedicalRecordStatus.COMPLETED,
+            ),
+        ).forEach { record ->
+            db.insertWithOnConflict(
+                "medical_records",
+                null,
+                medicalRecordValues(record),
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+        }
+
+        val conversation = Conversation(
+            id = "conversation-sunset-milo",
+            fosterHomeId = "home-sunset",
+            placementId = null,
+            petId = "pet-milo",
+            subject = "Milo foster introduction",
+            updatedAt = now - 20L * MINUTE_MILLIS,
+        )
+        db.insertWithOnConflict(
+            "conversations",
+            null,
+            conversationValues(conversation),
+            SQLiteDatabase.CONFLICT_IGNORE,
+        )
+        buildList {
+            add(
+                Message(
+                    id = "message-sunset-1",
+                    conversationId = conversation.id,
+                    senderAccountId = DEMO_ACCOUNT_ID,
+                    body = "Hi Jamie! Milo may be a good match for your home. Are you available " +
+                        "for a meet-and-greet tomorrow? This is fictional demo messaging.",
+                    sentAt = now - 50L * MINUTE_MILLIS,
+                    isRead = true,
+                ),
+            )
+            val demoFosterExists = db.rawQuery(
+                "SELECT 1 FROM accounts WHERE id = ? LIMIT 1",
+                arrayOf(DEMO_FOSTER_ACCOUNT_ID),
+            ).use { it.moveToFirst() }
+            if (demoFosterExists) {
+                add(
+                    Message(
+                        id = "message-sunset-2",
+                        conversationId = conversation.id,
+                        senderAccountId = DEMO_FOSTER_ACCOUNT_ID,
+                        body = "Yes, tomorrow afternoon works. I can also provide transport. " +
+                            "This is a fictional demo reply.",
+                        sentAt = conversation.updatedAt,
+                        isRead = false,
+                    ),
+                )
+            }
+        }.forEach { message ->
+            db.insertWithOnConflict(
+                "messages",
+                null,
+                messageValues(message),
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+        }
     }
 
     private fun petById(db: SQLiteDatabase, id: String): Pet? = db.query(
@@ -437,6 +981,11 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
             put("has_transport", home.hasTransport.asInt())
             put("status", home.status.name)
             put("notes", home.notes)
+            put("phone", home.phone)
+            put("preferred_contact", home.preferredContact.name)
+            put("bio", home.bio)
+            put("experience_years", home.experienceYears)
+            put("emergency_availability", home.emergencyAvailability.asInt())
         })
     }
 
@@ -455,6 +1004,36 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
         put("status", pet.status.name)
         put("urgent", pet.urgent.asInt())
         put("notes", pet.notes)
+        put("photo_resource_name", pet.photoResourceName)
+    }
+
+    private fun medicalRecordValues(record: MedicalRecord) = ContentValues().apply {
+        put("id", record.id)
+        put("pet_id", record.petId)
+        put("title", record.title)
+        put("clinic", record.clinic)
+        put("occurred_at", record.occurredAt)
+        put("summary", record.summary)
+        put("document_name", record.documentName)
+        put("status", record.status.name)
+    }
+
+    private fun conversationValues(conversation: Conversation) = ContentValues().apply {
+        put("id", conversation.id)
+        put("foster_home_id", conversation.fosterHomeId)
+        put("placement_id", conversation.placementId)
+        put("pet_id", conversation.petId)
+        put("subject", conversation.subject)
+        put("updated_at", conversation.updatedAt)
+    }
+
+    private fun messageValues(message: Message) = ContentValues().apply {
+        put("id", message.id)
+        put("conversation_id", message.conversationId)
+        put("sender_account_id", message.senderAccountId)
+        put("body", message.body)
+        put("sent_at", message.sentAt)
+        put("is_read", message.isRead.asInt())
     }
 
     private fun Cursor.toAccount() = Account(
@@ -483,6 +1062,11 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
         hasTransport = bool("has_transport"),
         status = HomeStatus.valueOf(string("status")),
         notes = string("notes"),
+        phone = string("phone"),
+        preferredContact = ContactPreference.valueOf(string("preferred_contact")),
+        bio = string("bio"),
+        experienceYears = int("experience_years"),
+        emergencyAvailability = bool("emergency_availability"),
     )
 
     private fun Cursor.toPet() = Pet(
@@ -500,6 +1084,36 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
         status = PetStatus.valueOf(string("status")),
         urgent = bool("urgent"),
         notes = string("notes"),
+        photoResourceName = string("photo_resource_name"),
+    )
+
+    private fun Cursor.toMedicalRecord() = MedicalRecord(
+        id = string("id"),
+        petId = string("pet_id"),
+        title = string("title"),
+        clinic = string("clinic"),
+        occurredAt = long("occurred_at"),
+        summary = string("summary"),
+        documentName = string("document_name"),
+        status = MedicalRecordStatus.valueOf(string("status")),
+    )
+
+    private fun Cursor.toConversation() = Conversation(
+        id = string("id"),
+        fosterHomeId = string("foster_home_id"),
+        placementId = nullableString("placement_id"),
+        petId = nullableString("pet_id"),
+        subject = string("subject"),
+        updatedAt = long("updated_at"),
+    )
+
+    private fun Cursor.toMessage() = Message(
+        id = string("id"),
+        conversationId = string("conversation_id"),
+        senderAccountId = string("sender_account_id"),
+        body = string("body"),
+        sentAt = long("sent_at"),
+        isRead = bool("is_read"),
     )
 
     private fun Cursor.toPlacement() = Placement(
@@ -509,6 +1123,24 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
         startedAt = long("started_at"),
         status = PlacementStatus.valueOf(string("status")),
     )
+
+    private fun queryConversations(ownerAccountId: String?): List<Conversation> {
+        val sql = buildString {
+            append(
+                """
+                SELECT c.*
+                FROM conversations c
+                JOIN foster_homes h ON h.id = c.foster_home_id
+                """.trimIndent(),
+            )
+            if (ownerAccountId != null) append(" WHERE h.owner_account_id = ?")
+            append(" ORDER BY c.updated_at DESC, c.subject COLLATE NOCASE")
+        }
+        val args = ownerAccountId?.let { arrayOf(it) } ?: emptyArray()
+        return readableDatabase.rawQuery(sql, args).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.toConversation()) }
+        }
+    }
 
     private fun scalarString(db: SQLiteDatabase, sql: String, arg: String): String? =
         db.rawQuery(sql, arrayOf(arg)).use { if (it.moveToFirst()) it.getString(0) else null }
@@ -533,7 +1165,10 @@ class FosterFlowDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DATABASE_NAME = "fosterflow.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         private const val DEMO_ACCOUNT_ID = "account-demo-coordinator"
+        private const val DEMO_FOSTER_ACCOUNT_ID = "account-demo-foster"
+        private const val MINUTE_MILLIS = 60_000L
+        private const val DAY_MILLIS = 24L * 60L * MINUTE_MILLIS
     }
 }

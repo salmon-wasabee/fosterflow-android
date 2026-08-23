@@ -47,6 +47,7 @@ private enum class PetFilter { WAITING, ALL, PLACED }
 fun PetsScreen(
     snapshot: AppSnapshot,
     onFindMatch: (Pet) -> Unit,
+    onViewPet: (Pet) -> Unit,
     onAddPet: (NewPetRequest) -> Unit,
     canCoordinate: Boolean,
     busy: Boolean,
@@ -91,6 +92,7 @@ fun PetsScreen(
                 PetCard(
                     pet = pets[index],
                     onFindMatch = if (canCoordinate && !busy) ({ onFindMatch(pets[index]) }) else null,
+                    onViewDetails = { onViewPet(pets[index]) },
                 )
             }
         }

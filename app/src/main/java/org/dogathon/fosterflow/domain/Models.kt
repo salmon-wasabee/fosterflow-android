@@ -12,6 +12,10 @@ enum class HomeStatus { AVAILABLE, PAUSED }
 
 enum class PlacementStatus { ACTIVE, COMPLETED }
 
+enum class ContactPreference { IN_APP, PHONE, TEXT, EMAIL }
+
+enum class MedicalRecordStatus { CURRENT, COMPLETED, DUE }
+
 data class Account(
     val id: String,
     val name: String,
@@ -38,6 +42,11 @@ data class FosterHome(
     val hasTransport: Boolean,
     val status: HomeStatus,
     val notes: String,
+    val phone: String = "",
+    val preferredContact: ContactPreference = ContactPreference.IN_APP,
+    val bio: String = "",
+    val experienceYears: Int = 0,
+    val emergencyAvailability: Boolean = false,
 )
 
 data class Pet(
@@ -55,6 +64,36 @@ data class Pet(
     val status: PetStatus,
     val urgent: Boolean,
     val notes: String,
+    val photoResourceName: String = "",
+)
+
+data class MedicalRecord(
+    val id: String,
+    val petId: String,
+    val title: String,
+    val clinic: String,
+    val occurredAt: Long,
+    val summary: String,
+    val documentName: String,
+    val status: MedicalRecordStatus,
+)
+
+data class Conversation(
+    val id: String,
+    val fosterHomeId: String,
+    val placementId: String?,
+    val petId: String?,
+    val subject: String,
+    val updatedAt: Long,
+)
+
+data class Message(
+    val id: String,
+    val conversationId: String,
+    val senderAccountId: String,
+    val body: String,
+    val sentAt: Long,
+    val isRead: Boolean,
 )
 
 data class Placement(
@@ -121,4 +160,22 @@ data class NewPetRequest(
     val childFriendly: Boolean,
     val urgent: Boolean,
     val notes: String,
+)
+
+data class ProfileUpdateRequest(
+    val displayName: String,
+    val phone: String,
+    val preferredContact: ContactPreference,
+    val bio: String,
+    val experienceYears: Int,
+    val emergencyAvailability: Boolean,
+    val maxPets: Int,
+    val acceptsSmall: Boolean,
+    val acceptsMedium: Boolean,
+    val acceptsLarge: Boolean,
+    val acceptsMedicalNeeds: Boolean,
+    val hasResidentDogs: Boolean,
+    val hasResidentCats: Boolean,
+    val hasChildren: Boolean,
+    val hasTransport: Boolean,
 )

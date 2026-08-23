@@ -9,20 +9,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.dogathon.fosterflow.domain.AppSnapshot
 import org.dogathon.fosterflow.domain.Placement
 import org.dogathon.fosterflow.domain.PlacementStatus
+import org.dogathon.fosterflow.domain.Pet
 import org.dogathon.fosterflow.ui.theme.Forest
 import org.dogathon.fosterflow.ui.theme.Leaf
 import java.text.SimpleDateFormat
@@ -35,6 +39,7 @@ fun PlacementsScreen(
     accountId: String,
     canComplete: Boolean,
     busy: Boolean,
+    onViewPet: (Pet) -> Unit,
     onComplete: (String) -> Unit,
 ) {
     val visiblePlacements = if (canComplete) {
@@ -77,6 +82,7 @@ fun PlacementsScreen(
                     snapshot,
                     active = true,
                     canComplete = canComplete && !busy,
+                    onViewPet = petFor(active[index], snapshot)?.let { pet -> { onViewPet(pet) } },
                     onComplete = { onComplete(active[index].id) },
                 )
             }
@@ -88,7 +94,15 @@ fun PlacementsScreen(
                 SectionHeading("Placement history", "Completed demo placements")
             }
             items(history.size, key = { history[it].id }) { index ->
-                PlacementCard(history[index], snapshot, active = false, canComplete = false, onComplete = {})
+                val placement = history[index]
+                PlacementCard(
+                    placement,
+                    snapshot,
+                    active = false,
+                    canComplete = false,
+                    onViewPet = petFor(placement, snapshot)?.let { pet -> { onViewPet(pet) } },
+                    onComplete = {},
+                )
             }
         }
     }
@@ -100,6 +114,7 @@ private fun PlacementCard(
     snapshot: AppSnapshot,
     active: Boolean,
     canComplete: Boolean,
+    onViewPet: (() -> Unit)?,
     onComplete: () -> Unit,
 ) {
     val pet = snapshot.pets.firstOrNull { it.id == placement.petId }
@@ -110,8 +125,12 @@ private fun PlacementCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)),
                     shape = RoundedCornerShape(16.dp),
-                ) { Text("🏡", modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.headlineSmall) }
+                ) {
+                    if (pet != null) PetPhoto(pet, Modifier.fillMaxSize())
+                    else Text("🏡", modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.headlineSmall)
+                }
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(
                         "${pet?.name ?: "Pet"} → ${home?.displayName ?: "Foster home"}",
@@ -139,9 +158,18 @@ private fun PlacementCard(
                     Button(onClick = onComplete, modifier = Modifier.fillMaxWidth()) { Text("End placement") }
                 }
             }
+            if (onViewPet != null) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = onViewPet, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (active) "View pet & care records" else "View pet profile")
+                }
+            }
         }
     }
 }
+
+private fun petFor(placement: Placement, snapshot: AppSnapshot): Pet? =
+    snapshot.pets.firstOrNull { it.id == placement.petId }
 
 private fun formatDate(timestamp: Long): String =
     SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(timestamp))

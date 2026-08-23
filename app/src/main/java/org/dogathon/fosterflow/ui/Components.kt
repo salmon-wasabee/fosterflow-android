@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -22,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,7 +69,11 @@ fun SectionHeading(
 }
 
 @Composable
-fun PetCard(pet: Pet, onFindMatch: (() -> Unit)? = null) {
+fun PetCard(
+    pet: Pet,
+    onFindMatch: (() -> Unit)? = null,
+    onViewDetails: (() -> Unit)? = null,
+) {
     Surface(
         color = Color.White,
         shape = RoundedCornerShape(22.dp),
@@ -81,13 +87,12 @@ fun PetCard(pet: Pet, onFindMatch: (() -> Unit)? = null) {
                         PetSize.MEDIUM -> Color(0xFFDDF1E6)
                         PetSize.LARGE -> Color(0xFFDDE9F8)
                     },
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clip(RoundedCornerShape(18.dp)),
                     shape = RoundedCornerShape(18.dp),
                 ) {
-                    Text(
-                        if (pet.size == PetSize.SMALL) "🐶" else "🐕",
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.headlineMedium,
-                    )
+                    PetPhoto(pet = pet, modifier = Modifier.fillMaxWidth())
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -128,8 +133,14 @@ fun PetCard(pet: Pet, onFindMatch: (() -> Unit)? = null) {
                 if (pet.catFriendly) MiniTag("Cat friendly")
                 if (pet.childFriendly) MiniTag("Kid friendly")
             }
-            if (pet.status == PetStatus.NEEDS_FOSTER && onFindMatch != null) {
+            if (onViewDetails != null) {
                 Spacer(Modifier.height(14.dp))
+                OutlinedButton(onClick = onViewDetails, modifier = Modifier.fillMaxWidth()) {
+                    Text("View profile & records")
+                }
+            }
+            if (pet.status == PetStatus.NEEDS_FOSTER && onFindMatch != null) {
+                Spacer(Modifier.height(if (onViewDetails == null) 14.dp else 8.dp))
                 Button(onClick = onFindMatch, modifier = Modifier.fillMaxWidth()) {
                     Text("Find a foster match")
                 }

@@ -1,10 +1,7 @@
 package org.dogathon.fosterflow.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,11 +9,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -30,12 +24,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.dogathon.fosterflow.domain.AppSnapshot
+import org.dogathon.fosterflow.domain.ContactPreference
 import org.dogathon.fosterflow.domain.FosterHome
 import org.dogathon.fosterflow.domain.HomeStatus
 import org.dogathon.fosterflow.ui.theme.Amber
@@ -83,7 +76,7 @@ fun FosterHomesScreen(
             }
         }
         if (view == HomeView.MAP && canManageAll) {
-            item { ApproximateMap(snapshot, visibleHomes) }
+            item { GoogleFosterMap(snapshot, visibleHomes) }
             item {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -114,84 +107,6 @@ fun FosterHomesScreen(
                     busy = busy,
                     onToggle = { onToggleAvailability(home.id) },
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ApproximateMap(snapshot: AppSnapshot, homes: List<FosterHome>) {
-    val mapHeight = 260.dp
-    Surface(color = Color.White, shape = RoundedCornerShape(24.dp), shadowElevation = 1.dp) {
-        Column(Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("Bay Area service coverage", fontWeight = FontWeight.Bold, color = Forest)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("● Open", style = MaterialTheme.typography.labelSmall, color = Leaf)
-                    Text("● Paused/full", style = MaterialTheme.typography.labelSmall, color = Amber)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(mapHeight)
-                    .clip(RoundedCornerShape(18.dp)),
-            ) {
-                Canvas(Modifier.fillMaxSize()) {
-                    drawRect(Color(0xFFEAF3ED))
-                    drawRect(
-                        color = Color(0xFFD5EBF4),
-                        topLeft = Offset(size.width * .48f, 0f),
-                        size = androidx.compose.ui.geometry.Size(size.width * .18f, size.height),
-                    )
-                    repeat(6) { index ->
-                        val x = size.width * index / 5f
-                        val y = size.height * index / 5f
-                        drawLine(Color.White.copy(alpha = .75f), Offset(x, 0f), Offset(x, size.height), 2f)
-                        drawLine(Color.White.copy(alpha = .75f), Offset(0f, y), Offset(size.width, y), 2f)
-                    }
-                    drawLine(
-                        color = Color(0xFFF2C879),
-                        start = Offset(size.width * .08f, size.height * .70f),
-                        end = Offset(size.width * .90f, size.height * .20f),
-                        strokeWidth = 6f,
-                    )
-                }
-
-                homes.forEachIndexed { index, home ->
-                    val xFraction = ((home.longitude - MIN_LONGITUDE) / (MAX_LONGITUDE - MIN_LONGITUDE))
-                        .toFloat().coerceIn(.05f, .95f)
-                    val yFraction = (1.0 - (home.latitude - MIN_LATITUDE) / (MAX_LATITUDE - MIN_LATITUDE))
-                        .toFloat().coerceIn(.05f, .90f)
-                    Surface(
-                        modifier = Modifier
-                            .offset(
-                                x = maxWidth * xFraction - 14.dp,
-                                y = mapHeight * yFraction - 14.dp,
-                            )
-                            .size(29.dp),
-                        color = if (
-                            home.status == HomeStatus.AVAILABLE && snapshot.remainingCapacity(home) > 0
-                        ) Leaf else Amber,
-                        shape = CircleShape,
-                        shadowElevation = 4.dp,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("${index + 1}", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black)
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                homes.forEachIndexed { index, home -> MiniTag("${index + 1} · ${home.city}") }
             }
         }
     }
@@ -233,7 +148,15 @@ private fun HomeCard(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Text(home.notes, style = MaterialTheme.typography.bodyMedium)
+            Text(home.bio.ifBlank { home.notes }, style = MaterialTheme.typography.bodyMedium)
+            if (home.bio.isNotBlank() && home.notes.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    home.notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -244,6 +167,27 @@ private fun HomeCard(
                 if (home.acceptsLarge) MiniTag("Large")
                 if (home.acceptsMedicalNeeds) MiniTag("Medical care")
                 if (home.hasTransport) MiniTag("Transport")
+                if (home.experienceYears > 0) MiniTag("${home.experienceYears} yrs experience")
+                if (home.emergencyAvailability) MiniTag("Urgent availability")
+            }
+            if (home.preferredContact != ContactPreference.IN_APP || home.phone.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    buildString {
+                        append("Preferred contact: ")
+                        append(
+                            when (home.preferredContact) {
+                                ContactPreference.IN_APP -> "in-app message"
+                                ContactPreference.PHONE -> "phone call"
+                                ContactPreference.TEXT -> "text message"
+                                ContactPreference.EMAIL -> "account email"
+                            },
+                        )
+                        if (home.phone.isNotBlank()) append(" · ${home.phone}")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
             }
             if (canEdit) {
                 Spacer(Modifier.height(12.dp))
@@ -264,8 +208,3 @@ private fun HomeCard(
         }
     }
 }
-
-private const val MIN_LATITUDE = 37.64
-private const val MAX_LATITUDE = 37.91
-private const val MIN_LONGITUDE = -122.53
-private const val MAX_LONGITUDE = -122.20

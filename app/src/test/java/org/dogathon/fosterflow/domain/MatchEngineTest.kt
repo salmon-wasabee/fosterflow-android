@@ -72,6 +72,22 @@ class MatchEngineTest {
         assertEquals("The foster home is full.", reason)
     }
 
+    @Test
+    fun activeCareCompatibilityFlagsProfileChangesWithoutTreatingCapacityAsAConflict() {
+        val largeMedicalPet = pet.copy(
+            size = PetSize.LARGE,
+            medicalLevel = MedicalLevel.SPECIAL,
+        )
+        val pausedButCompatible = home(id = "paused", status = HomeStatus.PAUSED, maxPets = 1)
+        val noLongerAcceptsLarge = pausedButCompatible.copy(acceptsLarge = false)
+
+        assertEquals(null, MatchEngine.careCompatibilityReason(largeMedicalPet, pausedButCompatible))
+        assertEquals(
+            "The home does not accept large dogs.",
+            MatchEngine.careCompatibilityReason(largeMedicalPet, noLongerAcceptsLarge),
+        )
+    }
+
     private fun home(
         id: String,
         status: HomeStatus = HomeStatus.AVAILABLE,
