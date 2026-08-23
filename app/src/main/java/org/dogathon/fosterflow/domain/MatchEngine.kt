@@ -59,6 +59,11 @@ object MatchEngine {
     fun incompatibilityReason(pet: Pet, home: FosterHome, activeCount: Int): String? = when {
         home.status != HomeStatus.AVAILABLE -> "The foster home is paused."
         activeCount >= home.maxPets -> "The foster home is full."
+        else -> careCompatibilityReason(pet, home)
+    }
+
+    /** Compatibility checks that remain relevant after a placement has started. */
+    fun careCompatibilityReason(pet: Pet, home: FosterHome): String? = when {
         !home.accepts(pet.size) -> "The home does not accept ${pet.size.name.lowercase()} dogs."
         pet.medicalLevel == MedicalLevel.SPECIAL && !home.acceptsMedicalNeeds ->
             "The home is not approved for special medical care."

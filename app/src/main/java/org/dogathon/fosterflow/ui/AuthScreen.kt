@@ -268,7 +268,7 @@ fun AuthScreen(
                     Column(Modifier.padding(16.dp)) {
                         Text("Judge-ready demo", fontWeight = FontWeight.Bold, color = Forest)
                         Text(
-                            "Explore seeded pets and foster homes instantly.",
+                            "Try both sides of the shelter-to-foster workflow.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.outline,
                         )
@@ -277,9 +277,21 @@ fun AuthScreen(
                             enabled = !busy,
                             onClick = { onLogin("demo@fosterflow.org", "demo1234") },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Enter demo workspace") }
+                        ) { Text("Enter as shelter coordinator") }
                         Text(
                             "demo@fosterflow.org · demo1234",
+                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 7.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            enabled = !busy,
+                            onClick = { onLogin("foster@fosterflow.org", "foster1234") },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Enter as foster home") }
+                        Text(
+                            "foster@fosterflow.org · foster1234",
                             modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 7.dp),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.outline,

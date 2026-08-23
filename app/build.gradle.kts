@@ -1,8 +1,26 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val localProperties = Properties().apply {
+    val localPropertiesFile = rootProject.file("local.properties")
+    if (localPropertiesFile.isFile) {
+        localPropertiesFile.inputStream().use(::load)
+    }
+}
+
+val mapsApiKey = (
+    providers.gradleProperty("MAPS_API_KEY").orNull
+        ?: localProperties.getProperty("MAPS_API_KEY")
+        ?: ""
+    ).trim()
+val mapsApiKeyConfigured = mapsApiKey.isNotBlank() &&
+    mapsApiKey != "YOUR_API_KEY" &&
+    mapsApiKey != "DEFAULT_API_KEY"
 
 android {
     namespace = "org.dogathon.fosterflow"
@@ -12,10 +30,12 @@ android {
         applicationId = "org.dogathon.fosterflow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0-demo"
+        versionCode = 2
+        versionName = "1.1.0-demo"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey.ifBlank { "MAPS_API_KEY_NOT_CONFIGURED" }
+        buildConfigField("boolean", "MAPS_API_KEY_CONFIGURED", mapsApiKeyConfigured.toString())
     }
 
     buildTypes {
@@ -64,6 +84,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    // Pinned to the official release aligned with this compileSdk 35 / Compose toolchain.
+    implementation("com.google.maps.android:maps-compose:6.4.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
